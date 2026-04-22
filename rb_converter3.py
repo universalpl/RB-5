@@ -41,7 +41,7 @@ def convert_ebca_true_gates(P, N):
             Cout = B | (int(not A) & D)
 
         # 2. NASZE POPRAWIONE RÓWNANIA BRAMKOWE
-        # Najmłodszy bit (Elegancki XOR z Cin)
+        # Najmłodszy bit (XOR z Cin)
         x[i] = (C | D) ^ Cin
 
         # Starszy bit (Zależny od multipleksera Cin)
