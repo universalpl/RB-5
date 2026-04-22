@@ -14,61 +14,55 @@ def rb_to_pn(rb_digits):
     return P, N
 
 
-def convert_ebca_gates(P, N):
+def convert_ebca_true_gates(P, N):
     """
-    Zoptymalizowana implementacja układu EBCA na poziomie bramek logicznych.
-    Uwzględnia poprawkę na błąd edytorski z Równania 4 (dodano NOT dla A).
+    Prawdziwa implementacja sprzętowa układu EBCA na podstawie bramek.
+    Używa poprawnych równań zminimalizowanych bezpośrednio z Tabeli 4.
     """
     n_bits = len(P)
-    P_rev = P[::-1]
-    N_rev = N[::-1]
+    P_rev, N_rev = P[::-1], N[::-1]
 
-
-    # Wyrównanie do parzystości (EBCA grupuje po 2 bity)
     if n_bits % 2 != 0:
-        P_rev.append(0)
+        P_rev.append(0);
         N_rev.append(0)
         n_bits += 1
 
     x = [0] * n_bits
     Cin = 0
 
-    # Symulacja sprzętu - analizujemy bloki 2-bitowe
     for i in range(0, n_bits, 2):
         C, D = P_rev[i], N_rev[i]
         A, B = P_rev[i + 1], N_rev[i + 1]
 
-        # 1. Wyliczanie przeniesienia (Cout) - POPRAWIONA LOGIKA Z RYS. 8a
+        # 1. Zapożyczenie (Cout) - to jedyne co autorzy napisali dobrze
         if (A | B | C | D) == 0:
             Cout = Cin
         else:
-            # W Pythonie 'not A' zamienia 1 na False, zmuszamy do int() by uniknąć problemów bitowych
-            # Można też użyć zapisu: Cout = B | ((1 - A) & D)
             Cout = B | (int(not A) & D)
 
-            # 2. Wyliczanie bitów wyjściowych (zależnie od tego czy Cin uderza w multiplekser)
-        if Cin == 0:
-            x[i] = D ^ (A | B)
-            x[i + 1] = C | D
-        else:
-            x[i] = C ^ (A | B)
-            x[i + 1] = int(not (C | D))
+        # 2. NASZE POPRAWIONE RÓWNANIA BRAMKOWE
+        # Najmłodszy bit (Elegancki XOR z Cin)
+        x[i] = (C | D) ^ Cin
 
-            # Sygnał płynie po ścieżce do następnego bloku
+        # Starszy bit (Zależny od multipleksera Cin)
+        if Cin == 0:
+            x[i + 1] = (A | B) ^ D
+        else:
+            x[i + 1] = (A | B) ^ int(not C)
+
         Cin = Cout
 
     return x[::-1]
 
 
 if __name__ == "__main__":
-    # Test układu z Twojego sprawozdania: Y_RB = 0 0 0 -1
-    rb_input = [0, 0, 0, -1]
+    rb_input = [0, 1, -1, -1]
 
     P, N = rb_to_pn(rb_input)
-    ebc_binary = convert_ebca_gates(P, N)
+    ebc_binary = convert_ebca_true_gates(P, N)
 
-    print("--- KONWERTER EBCA (Logika Bramkowa) ---")
+    print("--- KONWERTER EBCA (Poprawiona Logika Bramkowa) ---")
     print(f"Wejście RB:      {rb_input}")
     print(f"Wynik NB układu: {ebc_binary}")
     if ebc_binary == [1, 1, 1, 1]:
-        print("STATUS: Sukces! Kaskada bramek zadziałała bezbłędnie (0 - 1 daje 1111).")
+        print("STATUS: Sukces! Matematyka bramek działa idealnie.")

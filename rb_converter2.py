@@ -95,7 +95,7 @@ def convert_ebca_truth_table(P, N):
 
 if __name__ == "__main__":
     # Test układu z Twojego sprawozdania: Y_RB = 0 0 0 -1
-    rb_input = [0, 0, -1, 1]
+    rb_input = [0, 1, -1, -1]
 
     P, N = rb_to_pn(rb_input)
     ebc_binary = convert_ebca_truth_table(P, N)
