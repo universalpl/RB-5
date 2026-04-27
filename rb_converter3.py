@@ -40,7 +40,7 @@ def convert_ebca_true_gates(P, N):
         else:
             Cout = B | (int(not A) & D)
 
-        # 2. NASZE POPRAWIONE RÓWNANIA BRAMKOWE
+        # 2. POPRAWIONE RÓWNANIA BRAMKOWE
         # Najmłodszy bit (XOR z Cin)
         x[i] = (C | D) ^ Cin
 
@@ -61,8 +61,6 @@ if __name__ == "__main__":
     P, N = rb_to_pn(rb_input)
     ebc_binary = convert_ebca_true_gates(P, N)
 
-    print("--- KONWERTER EBCA (Poprawiona Logika Bramkowa) ---")
+    print("--- KONWERTER EBCA ---")
     print(f"Wejście RB:      {rb_input}")
     print(f"Wynik NB układu: {ebc_binary}")
-    if ebc_binary == [1, 1, 1, 1]:
-        print("STATUS: Sukces! Matematyka bramek działa idealnie.")
