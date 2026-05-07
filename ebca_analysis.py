@@ -1,81 +1,68 @@
-import random
+import tkinter as tk
+from tkinter import ttk
 import time
+import random
 import timeit
 
-# ─────────────────────────────────────────────────────────────────────────────
-# ISTNIEJĄCY KOD SYMULATORA
-# ─────────────────────────────────────────────────────────────────────────────
-
 def rb_to_pn(rb_digits):
-    """Konwertuje cyfry RB na wektory P i N."""
     P, N = [], []
     for digit in rb_digits:
         if digit == 1:
-            P.append(1); N.append(0)
+            P.append(1)
+            N.append(0)
         elif digit == -1:
-            P.append(0); N.append(1)
+            P.append(0)
+            N.append(1)
         else:
-            P.append(0); N.append(0)
+            P.append(0)
+            N.append(0)
     return P, N
 
+def evaluate_block(A, B, C, D, Cin):
+    if (A | B | C | D) == 0:
+        Cout = Cin
+    else:
+        Cout = B | (int(not A) & D)
+
+    x_mlodszy = (C | D) ^ Cin
+    if Cin == 0:
+        x_starszy = (A | B) ^ D
+    else:
+        x_starszy = (A | B) ^ int(not C)
+
+    return x_starszy, x_mlodszy, Cout
 
 def convert_ebca_true_gates(P, N):
-    """
-    Implementacja sprzętowa układu EBCA na podstawie poprawnych równań z Tabeli 4.
-    """
     n_bits = len(P)
     P_rev, N_rev = P[::-1], N[::-1]
-
     if n_bits % 2 != 0:
-        P_rev.append(0); N_rev.append(0)
+        P_rev.append(0)
+        N_rev.append(0)
         n_bits += 1
 
     x = [0] * n_bits
     Cin = 0
-
     for i in range(0, n_bits, 2):
         C, D = P_rev[i], N_rev[i]
         A, B = P_rev[i + 1], N_rev[i + 1]
-
         if (A | B | C | D) == 0:
             Cout = Cin
         else:
             Cout = B | (int(not A) & D)
-
         x[i] = (C | D) ^ Cin
-
         if Cin == 0:
             x[i + 1] = (A | B) ^ D
         else:
             x[i + 1] = (A | B) ^ int(not C)
-
         Cin = Cout
-
     return x[::-1]
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# KONWERTER REFERENCYJNY – metoda tradycyjna (Y+ - Y-) z pracy Sahoo, Sekcja 3
-# ─────────────────────────────────────────────────────────────────────────────
-
 def convert_traditional_nb(rb_digits):
-    """
-    Metoda tradycyjna z pracy Sahoo (Sekcja 3, Rys. 4):
-    X = Y+ + ~Y- + 1  (czyli Y+ - Y-)
-    Operuje na wektorach P (Y+) i N (Y-), wykonuje zwykłe dodawanie binarne.
-    Złożoność O(n) z propagacją przeniesienia przez całe słowo.
-    """
     n = len(rb_digits)
     P, N = rb_to_pn(rb_digits)
-
-    # Oblicz Y+ i Y- jako liczby całkowite
-    y_plus  = sum(P[i] * (2 ** (n - 1 - i)) for i in range(n))
+    y_plus = sum(P[i] * (2 ** (n - 1 - i)) for i in range(n))
     y_minus = sum(N[i] * (2 ** (n - 1 - i)) for i in range(n))
-
-    # X = Y+ - Y- (wynik w U2, ignorujemy overflow dla n-bitowego słowa)
     result_int = y_plus - y_minus
-
-    # Konwersja na listę bitów U2 (n-bitową reprezentację ze znakiem)
     if result_int >= 0:
         bits = []
         val = result_int
@@ -84,261 +71,436 @@ def convert_traditional_nb(rb_digits):
             val >>= 1
         bits.reverse()
     else:
-        # Uzupełnienie do dwóch dla liczb ujemnych
         val = (1 << n) + result_int
         bits = []
         for _ in range(n):
             bits.append(val & 1)
             val >>= 1
         bits.reverse()
-
     return bits
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# GENERATOR LOSOWYCH LICZB RB
-# ─────────────────────────────────────────────────────────────────────────────
-
 def generate_random_rb(n_bits):
-    """Generuje losową n-bitową liczbę w systemie RB (cyfry z {-1, 0, 1})."""
     return [random.choice([-1, 0, 1]) for _ in range(n_bits)]
 
-
 def rb_to_int(rb_digits):
-    """Oblicza wartość dziesiętną liczby RB."""
     n = len(rb_digits)
     return sum(rb_digits[i] * (2 ** (n - 1 - i)) for i in range(n))
 
-
 def bits_to_int_u2(bits):
-    """Konwertuje listę bitów U2 na liczbę całkowitą ze znakiem."""
     n = len(bits)
     val = sum(bits[i] * (2 ** (n - 1 - i)) for i in range(n))
-    if bits[0] == 1:  # bit znaku
+    if bits[0] == 1:
         val -= (1 << n)
     return val
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SEKCJA 1: WERYFIKACJA POPRAWNOŚCI (porównanie z metodą tradycyjną)
-# ─────────────────────────────────────────────────────────────────────────────
-
-def verify_correctness(n_tests=10000, n_bits=8):
-    """
-    Sprawdza poprawność EBCA vs metody tradycyjnej na n_tests losowych próbach.
-    Testuje tylko liczby mieszczące się w zakresie n-bitowego kodu U2.
-    """
-    max_val = (1 << (n_bits - 1)) - 1   # 127 dla 8 bitów
-    min_val = -(1 << (n_bits - 1))       # -128 dla 8 bitów
-    errors = 0
-    tested = 0
-    skipped = 0
-    for _ in range(n_tests):
-        rb = generate_random_rb(n_bits)
-        expected_val = rb_to_int(rb)
-        # Pomiń liczby poza zakresem U2 – układ nie jest zdefiniowany dla overflow
-        if expected_val > max_val or expected_val < min_val:
-            skipped += 1
-            continue
-        tested += 1
-
-        P, N = rb_to_pn(rb)
-        ebca_bits = convert_ebca_true_gates(P, N)
-        trad_bits = convert_traditional_nb(rb)
-
-        ebca_val = bits_to_int_u2(ebca_bits)
-        trad_val = bits_to_int_u2(trad_bits)
-
-        if ebca_val != expected_val or trad_val != expected_val:
-            errors += 1
-            if errors <= 5:
-                print(f"  BŁĄD: RB={rb}, oczekiwano={expected_val}, "
-                      f"EBCA={ebca_val}, trad={trad_val}")
-
-    return errors, tested, skipped
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SEKCJA 2: WERYFIKACJA TABELI 4 Z PUBLIKACJI
-# ─────────────────────────────────────────────────────────────────────────────
-
-# Tabela 4 z pracy Sahoo – wszystkie 9 kombinacji cyfr dla Cin=0 i Cin=1
 TABLE_4 = {
-    # (y2n+1, y2n): (x2n+1, x2n, Cout) dla Cin=0 oraz (x2n+1, x2n, Cout) dla Cin=1
-    ( 0,  0): ((0, 0, 0), (1, 1, 1)),
-    ( 0, -1): ((1, 1, 1), (1, 0, 1)),
-    ( 0,  1): ((0, 1, 0), (0, 0, 0)),
-    (-1,  0): ((1, 0, 1), (0, 1, 1)),
+    (0, 0): ((0, 0, 0), (1, 1, 1)),
+    (0, -1): ((1, 1, 1), (1, 0, 1)),
+    (0, 1): ((0, 1, 0), (0, 0, 0)),
+    (-1, 0): ((1, 0, 1), (0, 1, 1)),
     (-1, -1): ((0, 1, 1), (0, 0, 1)),
-    (-1,  1): ((1, 1, 1), (1, 0, 1)),
-    ( 1,  0): ((1, 0, 0), (0, 1, 0)),
-    ( 1, -1): ((0, 1, 0), (0, 0, 0)),
-    ( 1,  1): ((1, 1, 0), (1, 0, 0)),
+    (-1, 1): ((1, 1, 1), (1, 0, 1)),
+    (1, 0): ((1, 0, 0), (0, 1, 0)),
+    (1, -1): ((0, 1, 0), (0, 0, 0)),
+    (1, 1): ((1, 1, 0), (1, 0, 0)),
 }
 
-def verify_truth_table():
-    """
-    Weryfikuje każdy wiersz Tabeli 4 z pracy Sahoo bezpośrednio
-    na układzie EBCA (jako izolowany blok, 2-bitowe wejście).
-    """
-    passed = 0
-    failed = 0
-    results = []
+class UltimateEBCA_App:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Symulator Konwertera EBC (RB -> U2)")
+        self.root.geometry("1000x850")
 
-    for (y_high, y_low), (expected_cin0, expected_cin1) in TABLE_4.items():
-        for cin_val, expected in [(0, expected_cin0), (1, expected_cin1)]:
-            # Kodowanie pary cyfr RB jako wektory P, N (2 cyfry = 4 bity)
-            rb_pair = [y_high, y_low]
-            P, N = rb_to_pn(rb_pair)
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill="both", expand=True)
 
-            # Ręczne wykonanie jednego kroku EBC (blok n=0)
-            P_rev, N_rev = P[::-1], N[::-1]
-            C, D = P_rev[0], N_rev[0]
-            A, B = P_rev[1], N_rev[1]
+        self.tab_visual = ttk.Frame(self.notebook)
+        self.tab_advanced = ttk.Frame(self.notebook)
+        self.tab_tests = ttk.Frame(self.notebook)
 
-            if (A | B | C | D) == 0:
-                Cout = cin_val
-            else:
-                Cout = B | (int(not A) & D)
+        self.notebook.add(self.tab_visual, text="Tryb Podstawowy (Wizualizacja)")
+        self.notebook.add(self.tab_advanced, text="Tryb Zaawansowany (Analiza i Tabela)")
+        self.notebook.add(self.tab_tests, text="Laboratorium Testowe (Logi)")
 
-            x0 = (C | D) ^ cin_val
-            if cin_val == 0:
-                x1 = (A | B) ^ D
-            else:
-                x1 = (A | B) ^ int(not C)
+        self.anim_step = 0
+        self.anim_cin = 0
+        self.result_bits = [0] * 8
 
-            got = (x1, x0, Cout)
-            ok = (got == expected)
-            if ok:
-                passed += 1
-            else:
-                failed += 1
+        self.build_visual_tab()
+        self.build_advanced_tab()
+        self.build_tests_tab()
 
-            results.append((y_high, y_low, cin_val, expected, got, ok))
+    def build_visual_tab(self):
+        lbl = ttk.Label(self.tab_visual, text="Schemat Blokowy Konwertera EBC dla 8-bitowego słowa (4 bloki)",
+                        font=("Arial", 12, "bold"))
+        lbl.pack(pady=10)
 
-    return passed, failed, results
+        in_frame = ttk.Frame(self.tab_visual)
+        in_frame.pack(pady=5)
+        self.vis_rb_vars = [tk.IntVar(value=0) for _ in range(8)]
+        for i in range(8):
+            ttk.Label(in_frame, text=f"y{7 - i}").grid(row=0, column=i, padx=8)
+            cb = ttk.Combobox(in_frame, textvariable=self.vis_rb_vars[i], values=[-1, 0, 1], width=3, state="readonly")
+            cb.grid(row=1, column=i, padx=8)
 
+        self.canvas = tk.Canvas(self.tab_visual, height=350, bg="#fdfdfd", relief="ridge", borderwidth=2)
+        self.canvas.pack(fill="x", padx=20, pady=10)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# SEKCJA 3: ANALIZA CZASOWA
-# ─────────────────────────────────────────────────────────────────────────────
+        ctrl_frame = ttk.Frame(self.tab_visual)
+        ctrl_frame.pack(pady=5)
+        ttk.Button(ctrl_frame, text="Wykonaj Krok", command=self.step_animation).grid(row=0, column=0, padx=5)
+        ttk.Button(ctrl_frame, text="Kontynuuj", command=self.continue_animation).grid(row=0, column=1, padx=5)
+        ttk.Button(ctrl_frame, text="Resetuj", command=self.reset_animation).grid(row=0, column=2, padx=5)
 
-WORD_SIZES = [8, 16, 32, 64, 128, 256]
-TIMING_REPEATS = 5000  # liczba powtórzeń dla timeit
+        log_frame = ttk.Frame(self.tab_visual)
+        log_frame.pack(fill="x", padx=20, pady=10)
+        self.vis_log = tk.Text(log_frame, height=6, bg="#f0f8ff", fg="darkblue", font=("Consolas", 11),
+                               state="disabled")
+        self.vis_log.pack(side="left", fill="x", expand=True)
+        scroll = ttk.Scrollbar(log_frame, command=self.vis_log.yview)
+        scroll.pack(side="right", fill="y")
+        self.vis_log.config(yscrollcommand=scroll.set)
 
-def run_timing_analysis():
-    """
-    Mierzy średni czas wykonania obu metod konwersji dla różnych rozmiarów słowa.
-    Zwraca słownik: {n_bits: (czas_ebca_us, czas_trad_us)}
-    """
-    timing_results = {}
+        self.draw_blocks_centered()
+        self.add_vis_log("Ustaw wartości i kliknij 'Wykonaj Krok'.")
 
-    for n_bits in WORD_SIZES:
-        rb_sample = generate_random_rb(n_bits)
-        P_sample, N_sample = rb_to_pn(rb_sample)
+    def add_vis_log(self, msg):
+        self.vis_log.config(state="normal")
+        self.vis_log.insert("end", f"> {msg}\n")
+        self.vis_log.see("end")
+        self.vis_log.config(state="disabled")
 
-        # Pomiar EBCA
-        t_ebca = timeit.timeit(
-            lambda: convert_ebca_true_gates(list(P_sample), list(N_sample)),
-            number=TIMING_REPEATS
-        )
-        avg_ebca_us = (t_ebca / TIMING_REPEATS) * 1e6
+    def draw_blocks_centered(self):
+        self.canvas.delete("all")
+        self.block_centers = []
+        num_blocks = 4
+        start_x = 830
+        spacing = 220
 
-        # Pomiar metody tradycyjnej
-        t_trad = timeit.timeit(
-            lambda: convert_traditional_nb(list(rb_sample)),
-            number=TIMING_REPEATS
-        )
-        avg_trad_us = (t_trad / TIMING_REPEATS) * 1e6
+        for i in range(num_blocks):
+            x0 = start_x - (i * spacing)
+            self.block_centers.append(x0)
 
-        timing_results[n_bits] = (avg_ebca_us, avg_trad_us)
+            self.canvas.create_rectangle(x0 - 60, 100, x0 + 60, 180, fill="#e1f5fe", outline="#01579b", width=2)
+            self.canvas.create_text(x0, 140, text=f"Blok {i}", font=("Arial", 11, "bold"))
 
-    return timing_results
+            self.canvas.create_line(x0 - 25, 50, x0 - 25, 100, arrow=tk.LAST)
+            self.canvas.create_line(x0 + 25, 50, x0 + 25, 100, arrow=tk.LAST)
+            self.canvas.create_text(x0 - 25, 35, text=f"y{i * 2 + 1}")
+            self.canvas.create_text(x0 + 25, 35, text=f"y{i * 2}")
 
+            self.canvas.create_line(x0 - 25, 180, x0 - 25, 235, arrow=tk.LAST, fill="gray", dash=(2, 2))
+            self.canvas.create_line(x0 + 25, 180, x0 + 25, 235, arrow=tk.LAST, fill="gray", dash=(2, 2))
 
-# ─────────────────────────────────────────────────────────────────────────────
-# WYDRUK WYNIKÓW
-# ─────────────────────────────────────────────────────────────────────────────
+            self.canvas.create_text(x0 - 25, 260, text=f"x{i * 2 + 1}", fill="gray")
+            self.canvas.create_text(x0 + 25, 260, text=f"x{i * 2}", fill="gray")
 
-def print_separator(char="─", width=65):
-    print(char * width)
+        self.canvas.create_line(start_x + 120, 140, start_x + 60, 140, arrow=tk.LAST, fill="gray", width=2)
+        self.canvas.create_text(start_x + 90, 125, text="Cin=0", font=("Arial", 9, "bold"))
 
-def main():
-    print_separator("═")
-    print("  ANALIZA SYMULATORA KONWERTERA EBCA (RB-5)")
-    print_separator("═")
+    def reset_animation(self):
+        self.anim_step = 0
+        self.anim_cin = 0
+        self.result_bits = [0] * 8
+        self.draw_blocks_centered()
+        self.vis_log.config(state="normal")
+        self.vis_log.delete(1.0, "end")
+        self.vis_log.config(state="disabled")
+        self.add_vis_log("Zresetowano symulację. Ustaw wartości i kliknij 'Wykonaj Krok'.")
 
-    # ── 1. Weryfikacja tabeli prawdy ──────────────────────────────────────────
-    print("\n[1] WERYFIKACJA TABELI 4 (Sahoo et al., 2010)")
-    print_separator()
-    passed, failed, results = verify_truth_table()
+    def step_animation(self):
+        if self.anim_step >= 4:
+            self.add_vis_log("Zresetuj Symulacje, aby rozpocząć od nowa.")
+            return
 
-    header = f"{'y2n+1':>6} {'y2n':>5} {'Cin':>4} | {'Oczekiwano':>12} | {'Otrzymano':>12} | {'Status':>6}"
-    print(header)
-    print_separator("-")
-    for y_high, y_low, cin_val, expected, got, ok in results:
-        status = "  OK" if ok else "BŁĄD"
-        print(f"  {y_high:>4}   {y_low:>4}   {cin_val:>3}  |  "
-              f"x1={expected[0]} x0={expected[1]} C={expected[2]}  |  "
-              f"x1={got[0]} x0={got[1]} C={got[2]}  |  {status}")
+        rb_input = [v.get() for v in self.vis_rb_vars]
+        P, N = rb_to_pn(rb_input)
+        P_rev, N_rev = P[::-1], N[::-1]
 
-    print_separator("-")
-    print(f"  Wynik: {passed}/18 przypadków poprawnych, {failed} błędów.")
+        i = self.anim_step
+        x0 = self.block_centers[i]
 
-    # ── 2. Weryfikacja losowa ────────────────────────────────────────────────
-    print("\n[2] WERYFIKACJA LOSOWA (10 000 prób, słowo 8-bitowe)")
-    print_separator()
-    errors, tested, skipped = verify_correctness(n_tests=10000, n_bits=8)
-    print(f"  Przetestowano: {tested} przypadków (pominięto {skipped} z overflow).")
-    if errors == 0:
-        print("  Brak błędów. EBCA i metoda tradycyjna zwracają identyczne wyniki.")
-    else:
-        print(f"  Wykryto {errors} niezgodności!")
+        C, D = P_rev[i * 2], N_rev[i * 2]
+        A, B = P_rev[i * 2 + 1], N_rev[i * 2 + 1]
 
-    # ── 3. Analiza czasowa ────────────────────────────────────────────────────
-    print("\n[3] ANALIZA CZASOWA – EBCA vs. METODA TRADYCYJNA")
-    print_separator()
-    print(f"  (Każdy pomiar: {TIMING_REPEATS} powtórzeń, wynik uśredniony)")
-    print()
-    print(f"  {'Słowo [bit]':>11} | {'EBCA [μs]':>11} | {'Tradycyjna [μs]':>15} | {'Stosunek':>9}")
-    print_separator("-")
+        x_H, x_L, Cout = evaluate_block(A, B, C, D, self.anim_cin)
 
-    timing_results = run_timing_analysis()
+        self.result_bits[i * 2] = x_L
+        self.result_bits[i * 2 + 1] = x_H
 
-    for n_bits, (t_ebca, t_trad) in timing_results.items():
-        ratio = t_trad / t_ebca if t_ebca > 0 else float('inf')
-        print(f"  {n_bits:>11} | {t_ebca:>11.4f} | {t_trad:>15.4f} | {ratio:>8.2f}x")
+        self.canvas.create_line(x0 - 25, 180, x0 - 25, 235, arrow=tk.LAST, fill="black", width=2)
+        self.canvas.create_line(x0 + 25, 180, x0 + 25, 235, arrow=tk.LAST, fill="black", width=2)
 
-    print_separator()
-    print("  Uwaga: oba algorytmy w symulatorze Python mają złożoność O(n).")
-    print("  Różnica wynika z narzutu operacji (tradycyjna wykonuje dwa")
-    print("  przejścia przez bity + dodawanie; EBCA przetwarza pary w jednym kroku).")
+        self.canvas.create_text(x0 - 25, 240, text=str(x_H), font=("Arial", 18, "bold"), fill="blue")
+        self.canvas.create_text(x0 + 25, 240, text=str(x_L), font=("Arial", 18, "bold"), fill="blue")
 
-    # ── 4. Przykłady konwersji ────────────────────────────────────────────────
-    print("\n[4] PRZYKŁADY KONWERSJI")
-    print_separator()
-    examples = [
-        [0,  1, -1, -1],        # z oryginalnego kodu: wartość 1
-        [1,  0,  0, -1],        # 8 - 1 = 7
-        [-1, 1,  0,  1],        # negatywna cyfra na MSB: -3
-        [0,  0,  0,  0],        # zero
-        [0,  1,  1,  0],        # 6
-        [-1, 0,  0,  1],        # -7
-    ]
-    for rb in examples:
-        P, N = rb_to_pn(rb)
+        if i < 3:
+            next_x = self.block_centers[i + 1]
+            color = "red" if Cout == 1 else "green"
+            self.canvas.create_line(x0 - 60, 140, next_x + 60, 140, arrow=tk.LAST, fill=color, width=3)
+            mid_x = (x0 - 60 + next_x + 60) / 2
+            self.canvas.create_text(mid_x, 125, text=f"C={Cout}", fill=color, font=("Arial", 11, "bold"))
+
+        self.add_vis_log(f"BLOK {i} zakończony: bity = {x_H}{x_L}, Cout = {Cout}")
+
+        self.anim_cin = Cout
+        self.anim_step += 1
+
+        if self.anim_step == 4:
+            final_u2_bits = self.result_bits[::-1]
+            final_str = "".join(map(str, final_u2_bits))
+            final_dec = bits_to_int_u2(final_u2_bits)
+
+            self.canvas.create_text(500, 310, text=f"WYNIK KOŃCOWY U2: {final_str}  -->   Dziesiętnie: {final_dec}",
+                                    font=("Arial", 16, "bold"), fill="darkgreen")
+            self.add_vis_log(f"Wynik końcowy = {final_str} (Dziesiętnie: {final_dec})")
+
+    def continue_animation(self):
+        if self.anim_step < 4:
+            self.step_animation()
+            self.root.after(800, self.continue_animation)
+
+    def build_advanced_tab(self):
+        top_frame = ttk.Frame(self.tab_advanced)
+        top_frame.pack(fill="x", padx=20, pady=10)
+
+        ttk.Label(top_frame, text="Liczba bitów słowa (N):", font=("Arial", 10, "bold")).pack(side="left", padx=5)
+        self.bit_count = ttk.Combobox(top_frame, values=[2, 4, 6, 8, 12, 16, 24, 32], width=5, state="readonly")
+        self.bit_count.set(8)
+        self.bit_count.pack(side="left", padx=5)
+        self.bit_count.bind("<<ComboboxSelected>>", self.update_dynamic_inputs)
+
+        self.dyn_input_frame = ttk.LabelFrame(self.tab_advanced, text="Wejście RB (Wartości cyfr y)", padding=10)
+        self.dyn_input_frame.pack(fill="x", padx=20, pady=5)
+        self.adv_rb_vars = []
+
+        bottom_main_frame = ttk.Frame(self.tab_advanced)
+        bottom_main_frame.pack(fill="both", expand=True, padx=20, pady=5)
+
+        left_results = ttk.LabelFrame(bottom_main_frame, text="Podsumowanie konwersji", padding=10)
+        left_results.pack(side="left", fill="both", expand=True, padx=(0, 5))
+
+        self.lbl_adv_dec_in = ttk.Label(left_results, text="Wartość wejścia: 0", font=("Arial", 10, "bold"))
+        self.lbl_adv_dec_in.pack(anchor="w", pady=2)
+
+        self.lbl_adv_u2 = ttk.Label(left_results, text="Wynik U2 (EBCA): []", font=("Arial", 11, "bold"),
+                                    foreground="blue")
+        self.lbl_adv_u2.pack(anchor="w", pady=8)
+
+        cols = ("Blok", "y_2n+1", "y_2n", "Cin", "P", "N", "Cout", "Wynik_x")
+        self.adv_tree = ttk.Treeview(left_results, columns=cols, show="headings", height=8)
+        for c in cols:
+            self.adv_tree.heading(c, text=c)
+            self.adv_tree.column(c, width=70, anchor="center")
+        self.adv_tree.pack(fill="both", expand=True, pady=5)
+
+        right_ref = ttk.LabelFrame(bottom_main_frame, text="Referencyjna Tabela 4 (Sahoo)", padding=10)
+        right_ref.pack(side="right", fill="y", padx=(5, 0))
+
+        ref_cols = ("y_2n+1", "y_2n", "Cin", "x_2n+1", "x_2n", "Cout")
+        self.ref_tree = ttk.Treeview(right_ref, columns=ref_cols, show="headings", height=12)
+        for rc in ref_cols:
+            self.ref_tree.heading(rc, text=rc)
+            self.ref_tree.column(rc, width=55, anchor="center")
+        self.ref_tree.pack(fill="y")
+
+        self.ref_tree.tag_configure("active", background="#ffffcc", foreground="red")
+        self.fill_reference_table()
+
+        self.update_dynamic_inputs()
+
+    def fill_reference_table(self):
+        data = [
+            (0, 0, 0, 0, 0, 0), (0, 0, 1, 1, 1, 1),
+            (0, -1, 0, 1, 1, 1), (0, -1, 1, 1, 0, 1),
+            (0, 1, 0, 0, 1, 0), (0, 1, 1, 0, 0, 0),
+            (-1, 0, 0, 1, 0, 1), (-1, 0, 1, 0, 1, 1),
+            (-1, -1, 0, 0, 1, 1), (-1, -1, 1, 0, 0, 1),
+            (-1, 1, 0, 1, 1, 1), (-1, 1, 1, 1, 0, 1),
+            (1, 0, 0, 1, 0, 0), (1, 0, 1, 0, 1, 0),
+            (1, -1, 0, 0, 1, 0), (1, -1, 1, 0, 0, 0),
+            (1, 1, 0, 1, 1, 0), (1, 1, 1, 1, 0, 0)
+        ]
+        for row in data:
+            self.ref_tree.insert("", "end", values=row)
+
+    def update_dynamic_inputs(self, event=None):
+        for widget in self.dyn_input_frame.winfo_children(): widget.destroy()
+        n = int(self.bit_count.get())
+        self.adv_rb_vars = []
+        max_cols = 8
+        for i in range(n):
+            var = tk.IntVar(value=0)
+            self.adv_rb_vars.append(var)
+            row, col = (i // max_cols) * 2, i % max_cols
+            idx_label = f"y_{n - 1 - i}"
+            ttk.Label(self.dyn_input_frame, text=idx_label).grid(row=row, column=col, padx=8, pady=2)
+            cb = ttk.Combobox(self.dyn_input_frame, textvariable=var, values=[-1, 0, 1], width=4, state="readonly")
+            cb.grid(row=row + 1, column=col, padx=8, pady=2)
+            cb.bind("<<ComboboxSelected>>", self.run_advanced_analysis)
+        self.run_advanced_analysis()
+
+    def run_advanced_analysis(self, event=None):
+        for item in self.adv_tree.get_children(): self.adv_tree.delete(item)
+        n = int(self.bit_count.get())
+        rb_input = [v.get() for v in self.adv_rb_vars]
+        P, N = rb_to_pn(rb_input)
+        P_rev, N_rev = P[::-1], N[::-1]
+
+        dec_in = rb_to_int(rb_input)
         ebca_bits = convert_ebca_true_gates(P, N)
-        trad_bits = convert_traditional_nb(rb)
-        expected_val = rb_to_int(rb)
-        ebca_val = bits_to_int_u2(ebca_bits)
-        match = "✓" if ebca_val == expected_val else "✗"
-        print(f"  RB={str(rb):25s}  → U2={ebca_bits}  "
-              f"(dziesiętnie: {expected_val:4d})  {match}")
+        self.lbl_adv_dec_in.config(text=f"Wartość wejścia: {dec_in}")
+        self.lbl_adv_u2.config(text=f"Wynik U2 (EBCA): {ebca_bits}")
 
-    print_separator("═")
-    print("  Analiza zakończona.")
-    print_separator("═")
+        cin = 0
+        active_row_values = None
+        for i in range(0, n, 2):
+            C, D = P_rev[i], N_rev[i]
+            A, B = P_rev[i + 1], N_rev[i + 1]
+            xH, xL, cout = evaluate_block(A, B, C, D, cin)
+            y_H, y_L = (A - B), (C - D)
+            self.adv_tree.insert("", "end",
+                                 values=(f"#{i // 2}", y_H, y_L, cin, f"{A}{C}", f"{B}{D}", cout, f"{xH}{xL}"))
 
+            active_row_values = (y_H, y_L, cin)
+            cin = cout
+
+        for item in self.ref_tree.get_children():
+            self.ref_tree.item(item, tags=())
+            vals = self.ref_tree.item(item, "values")
+            if active_row_values and int(vals[0]) == active_row_values[0] and \
+                    int(vals[1]) == active_row_values[1] and int(vals[2]) == active_row_values[2]:
+                self.ref_tree.item(item, tags=("active",))
+
+    def build_tests_tab(self):
+        btn_frame = ttk.Frame(self.tab_tests)
+        btn_frame.pack(pady=10)
+        ttk.Button(btn_frame, text="Wygeneruj Raport ", command=self.run_full_tests).pack()
+
+        log_frame = ttk.Frame(self.tab_tests)
+        log_frame.pack(fill="both", expand=True, padx=20, pady=10)
+
+        self.test_console = tk.Text(log_frame, bg="black", fg="lime", font=("Consolas", 10), state="disabled")
+        self.test_console.pack(side="left", fill="both", expand=True)
+
+        sc = ttk.Scrollbar(log_frame, command=self.test_console.yview)
+        sc.pack(side="right", fill="y")
+        self.test_console.config(yscrollcommand=sc.set)
+
+    def print_log(self, msg=""):
+        self.test_console.config(state="normal")
+        self.test_console.insert("end", f"{msg}\n")
+        self.test_console.see("end")
+        self.test_console.config(state="disabled")
+        self.root.update()
+
+    def run_full_tests(self):
+        self.test_console.config(state="normal")
+        self.test_console.delete(1.0, "end")
+        self.test_console.config(state="disabled")
+
+        self.print_log("═════════════════════════════════════════════════════════════════")
+        self.print_log("  ANALIZA SYMULATORA KONWERTERA EBCA (RB-5)")
+        self.print_log("═════════════════════════════════════════════════════════════════\n")
+
+        self.print_log("[1] WERYFIKACJA TABELI 4")
+        self.print_log("─────────────────────────────────────────────────────────────────")
+        self.print_log(" y2n+1   y2n     Cin |   Oczekiwano    |    Otrzymano    | Status")
+        self.print_log("-----------------------------------------------------------------")
+
+        passed = 0
+        for (y_high, y_low), (exp_cin0, exp_cin1) in TABLE_4.items():
+            for cin_val, expected in [(0, exp_cin0), (1, exp_cin1)]:
+                A, B = (1, 0) if y_high == 1 else ((0, 1) if y_high == -1 else (0, 0))
+                C, D = (1, 0) if y_low == 1 else ((0, 1) if y_low == -1 else (0, 0))
+
+                got_xH, got_xL, got_C = evaluate_block(A, B, C, D, cin_val)
+                got = (got_xH, got_xL, got_C)
+
+                status = "OK" if got == expected else "BŁĄD"
+                if status == "OK": passed += 1
+
+                self.print_log(
+                    f"  {y_high:>2}      {y_low:>2}      {cin_val}  |  x1={expected[0]} x0={expected[1]} C={expected[2]}  |  x1={got[0]} x0={got[1]} C={got[2]}  |    {status}")
+
+        self.print_log("-----------------------------------------------------------------")
+        self.print_log(f"  Wynik: {passed}/18 przypadków poprawnych, {18 - passed} błędów.\n")
+
+        self.print_log("[2] WERYFIKACJA LOSOWA (10 000 prób, słowo 8-bitowe)")
+        self.print_log("─────────────────────────────────────────────────────────────────")
+
+        max_val = 127
+        min_val = -128
+        errors = 0
+        tested = 0
+        skipped = 0
+        for _ in range(10000):
+            rb = generate_random_rb(8)
+            expected_val = rb_to_int(rb)
+            if expected_val > max_val or expected_val < min_val:
+                skipped += 1
+                continue
+            tested += 1
+            P, N = rb_to_pn(rb)
+            ebca_bits = convert_ebca_true_gates(P, N)
+            trad_bits = convert_traditional_nb(rb)
+            if bits_to_int_u2(ebca_bits) != expected_val or bits_to_int_u2(trad_bits) != expected_val:
+                errors += 1
+
+        self.print_log(f"  Przetestowano: {tested} przypadków (pominięto {skipped} z overflow).")
+        if errors == 0:
+            self.print_log("  Brak błędów. EBCA i metoda tradycyjna zwracają identyczne wyniki.\n")
+        else:
+            self.print_log(f"  Wykryto {errors} niezgodności!\n")
+
+        self.print_log("[3] ANALIZA CZASOWA – EBCA vs. METODA TRADYCYJNA")
+        self.print_log("─────────────────────────────────────────────────────────────────")
+        self.print_log("  (Każdy pomiar: 5000 powtórzeń, wynik uśredniony)\n")
+        self.print_log(f"  {'Słowo [bit]':>11} | {'EBCA [μs]':>11} | {'Tradycyjna [μs]':>15} | {'Stosunek':>9}")
+        self.print_log("-----------------------------------------------------------------")
+
+        WORD_SIZES = [8, 16, 32, 64, 128, 256]
+        TIMING_REPEATS = 5000
+
+        for n_bits in WORD_SIZES:
+            rb_sample = generate_random_rb(n_bits)
+            P_sample, N_sample = rb_to_pn(rb_sample)
+
+            t_ebca = timeit.timeit(lambda: convert_ebca_true_gates(list(P_sample), list(N_sample)),
+                                   number=TIMING_REPEATS)
+            avg_ebca = (t_ebca / TIMING_REPEATS) * 1e6
+
+            t_trad = timeit.timeit(lambda: convert_traditional_nb(list(rb_sample)), number=TIMING_REPEATS)
+            avg_trad = (t_trad / TIMING_REPEATS) * 1e6
+
+            ratio = avg_trad / avg_ebca if avg_ebca > 0 else 0
+            self.print_log(f"  {n_bits:>11} | {avg_ebca:>11.4f} | {avg_trad:>15.4f} | {ratio:>8.2f}x")
+
+        self.print_log("─────────────────────────────────────────────────────────────────\n")
+
+        self.print_log("[4] PRZYKŁADY KONWERSJI")
+        self.print_log("─────────────────────────────────────────────────────────────────")
+        examples = [
+            [0, 1, -1, -1],
+            [1, 0, 0, -1],
+            [-1, 1, 0, 1],
+            [0, 0, 0, 0],
+            [0, 1, 1, 0],
+            [-1, 0, 0, 1],
+        ]
+        for rb in examples:
+            P, N = rb_to_pn(rb)
+            ebca_bits = convert_ebca_true_gates(P, N)
+            expected_val = rb_to_int(rb)
+            ebca_val = bits_to_int_u2(ebca_bits)
+            match = "✓" if ebca_val == expected_val else "✗"
+            self.print_log(f"  RB={str(rb):20s}  → U2={ebca_bits}  (dziesiętnie: {expected_val:4d})  {match}")
+
+        self.print_log("═════════════════════════════════════════════════════════════════")
+        self.print_log("  Analiza zakończona.")
+        self.print_log("═════════════════════════════════════════════════════════════════")
 
 if __name__ == "__main__":
-    main()
+    root = tk.Tk()
+    app = UltimateEBCA_App(root)
+    root.mainloop()
